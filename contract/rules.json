@@ -1,0 +1,289 @@
+{
+  "target": {
+    "repo": "solidjs/solid",
+    "commit": "1e18a6f44fd0f8179f3261e074a0a5013da044d0",
+    "package": "@solidjs/signals",
+    "version": "2.0.6"
+  },
+  "fundamentals": [
+    {
+      "id": "F-1",
+      "title": "Plain leaves display a consistent frame",
+      "status": "standing"
+    },
+    {
+      "id": "F-2",
+      "title": "Joined changes commit together",
+      "status": "standing"
+    },
+    {
+      "id": "F-3",
+      "title": "Only live display paths block",
+      "status": "standing"
+    },
+    {
+      "id": "F-4",
+      "title": "Caught waits stay within their boundary",
+      "status": "standing"
+    },
+    {
+      "id": "F-5",
+      "title": "Shown content forwards until rearmed",
+      "status": "standing"
+    },
+    {
+      "id": "F-6",
+      "title": "Ahead reads do not hold observed changes",
+      "status": "standing"
+    },
+    {
+      "id": "F-7",
+      "title": "Derived output never leads its inputs",
+      "status": "standing"
+    },
+    {
+      "id": "F-8",
+      "title": "Direction rule withdrawn; use F-2 instead",
+      "status": "standing"
+    },
+    {
+      "id": "F-9",
+      "title": "Verdicts clear with finality",
+      "status": "standing"
+    },
+    {
+      "id": "F-10",
+      "title": "Proposals stay hidden until flush",
+      "status": "standing"
+    },
+    {
+      "id": "F-11",
+      "title": "Guesses never replace authoritative truth",
+      "status": "standing"
+    },
+    {
+      "id": "F-12",
+      "title": "Reactive errors bypass local try/catch",
+      "status": "unshipped"
+    }
+  ],
+  "waivers": [
+    {
+      "id": "M1",
+      "file:line": [
+        "RULES-DERIVED.md:167",
+        "RULES-DERIVED.md:119",
+        "constants.ts:161-165",
+        "verdict.ts:310",
+        "src/core/seat.ts:1349-1410"
+      ],
+      "status": "Unbuilt core rule (D-25)",
+      "summary": "Sticky CONFIG_VERDICT and verdict-lane membership diverge from D-25 per-read posture in five known seat cases, including #4426 and S-49/S-50.",
+      "expiryCondition": "All five KnownDifference cases agree with per-read seats without exceptions."
+    },
+    {
+      "id": "M2",
+      "file:line": [
+        "INTERNALS-ASYNC-STATE.md:20",
+        "src/core/constants.ts:135-139",
+        "INTERNALS-ASYNC-STATE.md:298",
+        "src/core/types.ts:67-117",
+        "truth.ts:22",
+        "lanes.ts:166-175",
+        "types.ts:97-99",
+        "truth.ts:34-48"
+      ],
+      "status": "Stale internal data-model docs",
+      "summary": "Guesses use covers, not _x._lane. Revealed guesses use _pendingValue as the _revert target.",
+      "expiryCondition": "Internal docs and constants describe covers and the revealed revert target."
+    },
+    {
+      "id": "M3",
+      "file:line": [
+        "src/core/invariants.ts:45-76",
+        "scheduler.ts:1481",
+        "INTERNALS-ASYNC-STATE.md:18"
+      ],
+      "status": "Dead invariant code",
+      "summary": "INV-3 protects deleted _asyncReporters state and its write helpers have no callers.",
+      "expiryCondition": "Remove the obsolete invariant and references or enforce it on live reporter state."
+    },
+    {
+      "id": "M4",
+      "file:line": [
+        "RULES-FUNDAMENTALS.md:127",
+        "RULES-DERIVED.md:283",
+        "tests/errored-reader-4486.test.ts:90-300",
+        "tests/try-catch-reactive-read.test.ts:147",
+        "errored-reader-4486.test.ts:29-36"
+      ],
+      "status": "Intentionally unshipped fundamental (F-12 / D-42)",
+      "summary": "Local try/catch hides reactive errors from Errored on creation and reruns contrary to F-12 and D-42.",
+      "expiryCondition": "All ten #4486 and reactive-read pins pass without it.fails."
+    },
+    {
+      "id": "M5",
+      "file:line": [
+        "types.ts:176-179",
+        "scheduler.ts:1873",
+        "verdict.ts:316",
+        "scheduler.ts:353",
+        "OPEN-QUESTIONS.md:49"
+      ],
+      "status": "Open spec questions & unbuilt rulings (OPEN-QUESTIONS.md)",
+      "summary": "Q-7 loading after error and Q-8 re-ask policy remain open. U-6 shows 1,2 instead of D-26’s 1,1.",
+      "expiryCondition": "Resolve Q-7 and Q-8 and pass the U-6 ruling."
+    },
+    {
+      "id": "M6",
+      "file:line": [
+        "tests/hold-recovers-landing-reruns-4469.test.ts:75",
+        "tests/lean.test.ts:125",
+        "tests/store/proto-key-removal-4672.test.ts:208"
+      ],
+      "status": "Pinned runtime deviations (it.fails)",
+      "summary": "D-23 repeats a recovered verdict at commit, S5 reruns a dropped dependency and R12 misses own __proto__ landing.",
+      "expiryCondition": "All three pinned tests pass without it.fails."
+    },
+    {
+      "id": "M7",
+      "file:line": [
+        "RULES-FUNDAMENTALS.md:87",
+        "INTERNALS-ASYNC-STATE.md:22",
+        "tests/lean.test.ts:3-4",
+        "scheduler.ts:387-391",
+        "RULES-FUNDAMENTALS.md:57",
+        "OPEN-QUESTIONS.md:45",
+        "lean.test.ts:390",
+        "lean.test.ts:549"
+      ],
+      "status": "Stale status annotations in docs & tests",
+      "summary": "S-57 waits shipped, the direction rule was withdrawn and E2 and T3 pass.",
+      "expiryCondition": "Update the S-57, direction, E2 and T3 annotations."
+    },
+    {
+      "id": "M8",
+      "file:line": [
+        "async.ts:507",
+        "core.ts:2369"
+      ],
+      "status": "Pay-for-use hook semantic dependence",
+      "summary": "Verdict hooks change promise landing flush timing and custom-comparator netting.",
+      "expiryCondition": "Profiles agree on both behaviors or the contract specifies the profile differences."
+    }
+  ],
+  "benchmarkBugs": [
+    {
+      "id": "BUG-01",
+      "commit": "e3368d8",
+      "issue": "#5775",
+      "surface": "signals",
+      "cluster": "C5",
+      "summary": "Failed refresh must restore the last answer even when it equals the screen"
+    },
+    {
+      "id": "BUG-02",
+      "commit": "1e18a6f",
+      "issue": "#5796",
+      "surface": "signals",
+      "cluster": "C1",
+      "summary": "Action switch behind an isPending gate must show immediately"
+    },
+    {
+      "id": "BUG-03",
+      "commit": "aa9ad1e",
+      "issue": "#5789",
+      "surface": "signals",
+      "cluster": "C1",
+      "summary": "Action opens content that reads isPending at once"
+    },
+    {
+      "id": "BUG-04",
+      "commit": "ff9550b",
+      "issue": "#5784",
+      "surface": "signals",
+      "cluster": "C1",
+      "summary": "Inline isPending label shows beside a loading item"
+    },
+    {
+      "id": "BUG-05",
+      "commit": "6276fca",
+      "issue": "#5781",
+      "surface": "signals",
+      "cluster": "C1",
+      "summary": "Closing a panel does not wait for its pending label's check"
+    },
+    {
+      "id": "BUG-06",
+      "commit": "add5e99",
+      "issue": "#5774",
+      "surface": "signals",
+      "cluster": "C2",
+      "summary": "Held content stays closed beside a guess and a refresh"
+    },
+    {
+      "id": "BUG-07",
+      "commit": "2bed5c6",
+      "issue": "#5762",
+      "surface": "signals",
+      "cluster": "C2",
+      "summary": "Guess ends before it was shown: visible content must not be cleaned up"
+    },
+    {
+      "id": "BUG-08",
+      "commit": "8ec25a7",
+      "issue": "#5724",
+      "surface": "signals",
+      "cluster": "C2",
+      "summary": "Linked lanes wait together on a held change"
+    },
+    {
+      "id": "BUG-09",
+      "commit": "2cc2fd9",
+      "issue": "#5723",
+      "surface": "signals",
+      "cluster": "C2",
+      "summary": "Guess read through a projection beside an answer asked again"
+    },
+    {
+      "id": "BUG-10",
+      "commit": "f1563ff",
+      "issue": "#5704",
+      "surface": "web",
+      "cluster": "C2",
+      "summary": "Guess does not wait for a request its own hold asked"
+    },
+    {
+      "id": "BUG-11",
+      "commit": "46286ec",
+      "issue": "#5118",
+      "surface": "signals",
+      "cluster": "C1",
+      "summary": "Judging one guess leaves other latest() readers alone"
+    },
+    {
+      "id": "BUG-12",
+      "commit": "dac71fc",
+      "issue": "#5760",
+      "surface": "web",
+      "cluster": "C6",
+      "summary": "Nontermination: action end opens content and refreshes data it reads"
+    },
+    {
+      "id": "BUG-13",
+      "commit": null,
+      "issue": "FINDING-1",
+      "surface": "store-synthetic",
+      "cluster": "C7",
+      "summary": "Reconcile re-sent same reference must restore a diverged store"
+    },
+    {
+      "id": "BUG-14",
+      "commit": "a2fe335",
+      "issue": "#5685",
+      "surface": "signals",
+      "cluster": "C6",
+      "summary": "Nontermination: isPending reader over a memo of latest()"
+    }
+  ]
+}

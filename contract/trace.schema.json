@@ -1,0 +1,224 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$ref": "#/$defs/TraceRun",
+  "$defs": {
+    "NodeDecl": {
+      "type": "object"
+    },
+    "OwnerDecl": {
+      "type": "object"
+    },
+    "BoundaryDecl": {
+      "type": "object"
+    },
+    "Outcome": {},
+    "Fixture": {
+      "type": "object",
+      "required": [
+        "id",
+        "nodes",
+        "owners",
+        "boundaries",
+        "profile"
+      ],
+      "properties": {
+        "id": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/NodeDecl"
+          }
+        },
+        "owners": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/OwnerDecl"
+          }
+        },
+        "boundaries": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/BoundaryDecl"
+          }
+        },
+        "profile": {
+          "enum": [
+            "core-only",
+            "core+async",
+            "full-signals"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Command": {
+      "type": "object",
+      "required": [
+        "seq",
+        "segment",
+        "op",
+        "target"
+      ],
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "segment": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "op": {
+          "enum": [
+            "write",
+            "optimistic",
+            "action_start",
+            "action_yield",
+            "action_resume",
+            "action_end",
+            "resolve",
+            "reject",
+            "refresh",
+            "flush",
+            "drain_microtasks",
+            "mount",
+            "dispose",
+            "reconcile"
+          ]
+        },
+        "target": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "payload": {},
+        "flightId": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "Event": {
+      "type": "object",
+      "required": [
+        "seq",
+        "round",
+        "kind"
+      ],
+      "properties": {
+        "seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "round": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "kind": {
+          "enum": [
+            "paint",
+            "cleanup",
+            "ask",
+            "error",
+            "verdict",
+            "drain_end",
+            "overflow"
+          ]
+        },
+        "leafId": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        },
+        "value": {},
+        "pending": {
+          "type": "boolean"
+        },
+        "flightId": {
+          "type": [
+            "string",
+            "integer"
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "ScreenCut": {
+      "type": "object",
+      "required": [
+        "round",
+        "visible",
+        "verdicts",
+        "activeHolds"
+      ],
+      "properties": {
+        "round": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "visible": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/Outcome"
+          }
+        },
+        "verdicts": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "boolean"
+          }
+        },
+        "activeHolds": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "additionalProperties": false
+    },
+    "TraceRun": {
+      "type": "object",
+      "required": [
+        "fixture",
+        "commands",
+        "events",
+        "cuts"
+      ],
+      "properties": {
+        "fixture": {
+          "$ref": "#/$defs/Fixture"
+        },
+        "commands": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Command"
+          }
+        },
+        "events": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/Event"
+          }
+        },
+        "cuts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ScreenCut"
+          }
+        }
+      },
+      "additionalProperties": false
+    }
+  }
+}

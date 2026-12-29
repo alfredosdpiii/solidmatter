@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ES2024",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true
+  },
+  "include": [
+    "runtime",
+    "benchmarks",
+    "tests",
+    "scripts"
+  ],
+  "exclude": [
+    "ref",
+    "node_modules"
+  ]
+}

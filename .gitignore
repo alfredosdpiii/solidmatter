@@ -1,0 +1,8 @@
+ref/
+.ultron/
+node_modules/
+dist/
+.cache/
+formal/lean/.lake/
+*.itf.json
+*.log

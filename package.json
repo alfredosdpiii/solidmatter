@@ -1,0 +1,14 @@
+{
+  "name": "solidmatter",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "verify:quint": "bun run scripts/run-quint.ts",
+    "verify:lean": "cd formal/lean && lake build",
+    "verify:mbt": "bun run runtime/mbt.ts",
+    "verify:bugs": "bun run benchmarks/bugs.ts",
+    "verify:profiles": "bun run benchmarks/profiles.ts",
+    "verify:replay": "bun run runtime/replay-quint.ts",
+    "test": "bun test"
+  }
+}
