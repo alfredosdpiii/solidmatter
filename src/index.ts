@@ -25,6 +25,7 @@ export type {
   RuntimeErrorRecord,
   RuntimeInvariantContext,
   RuntimeVerifyResult,
+  ScaffoldOptions,
   ScreenReadMode,
   ScreenReadSpec,
   ScreenSpec,

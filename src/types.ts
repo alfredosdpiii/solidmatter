@@ -313,6 +313,14 @@ export interface AuditReport {
   };
 }
 
+export interface ScaffoldOptions {
+  readonly importFrom?: string;
+  readonly maxSignals?: number;
+  readonly maxAsyncSources?: number;
+  readonly maxOptimistic?: number;
+  readonly maxActions?: number;
+}
+
 const QUINT_IDENT_RE = /^[A-Za-z][A-Za-z0-9_]*$/;
 
 function assertIdent(kind: string, name: string): void {

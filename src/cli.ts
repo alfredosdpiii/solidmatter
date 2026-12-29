@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { isAbsolute, relative, resolve } from "node:path";
+import { dirname, isAbsolute, relative, resolve } from "node:path";
 import { auditSolidProject, scaffoldSpecFromAudit } from "./audit.ts";
 import { verifyApp } from "./runtime-verify.ts";
 import type { AppSpec, AuditReport, SolidSignalsModule, VerifyAppResult } from "./types.ts";
@@ -83,7 +83,9 @@ function runAuditCommand(args: ParsedArgs): number {
   const report = auditSolidProject(targetDir);
   const scaffoldPath = args.flags.get("scaffold");
   if (typeof scaffoldPath === "string") {
-    writeFileSync(resolve(scaffoldPath), scaffoldSpecFromAudit(report), "utf8");
+    const absScaffold = resolve(scaffoldPath);
+    const importFrom = resolveScaffoldImportPath(targetDir, absScaffold);
+    writeFileSync(absScaffold, scaffoldSpecFromAudit(report, "AuditedSolidApp", { importFrom }), "utf8");
   }
   if (args.flags.get("json") === true) {
     process.stdout.write(`${JSON.stringify(report, null, 2)}\n`);
@@ -116,6 +118,17 @@ function extractSpecsFromModule(mod: Record<string, unknown>): AppSpec[] {
     if (isAppSpec(val)) found.push(val);
   }
   return found;
+}
+
+function resolveScaffoldImportPath(targetDir: string, absScaffoldPath: string): string {
+  if (
+    existsSync(resolve("node_modules", "solidmatter", "package.json")) ||
+    existsSync(resolve(targetDir, "node_modules", "solidmatter", "package.json"))
+  ) {
+    return "solidmatter";
+  }
+  const rel = relative(dirname(absScaffoldPath), resolve(import.meta.dir, "index.ts")).replace(/\\/g, "/");
+  return rel.startsWith(".") ? rel : `./${rel}`;
 }
 
 function hasInstalledPackage(pkg: string): boolean {

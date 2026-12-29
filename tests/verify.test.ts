@@ -1,6 +1,6 @@
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, test } from "bun:test";
 import { runBugsBenchmark } from "../benchmarks/bugs.js";
 import { runProfilesBenchmark } from "../benchmarks/profiles.js";
@@ -25,6 +25,7 @@ import {
   defineAppSpec,
   emitRegressionTest,
   resolveDefaultQuintCommand,
+  scaffoldSpecFromAudit,
   verifyApp,
   verifyAppWithQuint,
 } from "../src/index.ts";
@@ -357,7 +358,363 @@ describe("public src/ library", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("ignores non-Solid files and method calls on ambiguous primitive names", () => {
+    const dir = writeAuditFixtureDir("solidmatter-audit-imports-", {
+      "nuxtStore.ts": [
+        `import { defineStore } from "pinia";`,
+        `export function sync(store: { refresh: () => void }, profiles: { refresh: () => void }, action: () => void) {`,
+        `  store.refresh();`,
+        `  profiles.refresh();`,
+        `  void action();`,
+        `}`,
+      ].join("\n"),
+      "solidClient.ts": [
+        `import { createSignal } from "solid-js";`,
+        `export function useClient(client: { refresh: () => void }) {`,
+        `  const [count, setCount] = createSignal(0);`,
+        `  client.refresh();`,
+        `  return { count, setCount };`,
+        `}`,
+      ].join("\n"),
+    });
+    try {
+      const report = auditSolidProject(dir);
+      expect(report.primitives.filter((p) => p.file === "nuxtStore.ts")).toHaveLength(0);
+      expect(report.hazards.filter((h) => h.file === "nuxtStore.ts")).toHaveLength(0);
+      expect(
+        report.primitives.filter((p) => p.file === "solidClient.ts").map((p) => p.primitive)
+      ).toEqual(["createSignal"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("scopes HAZARD-D42 to synchronous reactive computations only", () => {
+    const dir = writeAuditFixtureDir("solidmatter-audit-d42-", {
+      "HandlerAndMemo.tsx": buildD42Fixture(),
+    });
+    try {
+      const report = auditSolidProject(dir);
+      const d42 = report.hazards.filter((h) => h.id === "HAZARD-D42");
+      expect(d42).toHaveLength(1);
+      expect(d42[0]!.line).toBe(9);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("distinguishes real HAZARD-EFFECT-WRITE from DOM setters, zero-param apply, on(), and mount async effects", () => {
+    const dir = writeAuditFixtureDir("solidmatter-audit-effect-", {
+      "Effects.tsx": buildEffectWriteFixture(),
+    });
+    try {
+      const report = auditSolidProject(dir);
+      const effectWrites = report.hazards.filter((h) => h.id === "HAZARD-EFFECT-WRITE");
+      expect(effectWrites.map((h) => h.line)).toEqual([19, 20]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("scopes HAZARD-UNBOUNDED-ASYNC to JSX files without Suspense/ErrorBoundary/initialValue", () => {
+    const dir = writeAuditFixtureDir("solidmatter-audit-async-", buildUnboundedAsyncFixtures());
+    try {
+      const report = auditSolidProject(dir);
+      const unbounded = report.hazards.filter((h) => h.id === "HAZARD-UNBOUNDED-ASYNC");
+      expect(unbounded).toHaveLength(1);
+      expect(unbounded[0]!.file).toBe("BoundedAndUnbounded.tsx");
+      expect(unbounded[0]!.line).toBe(15);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("avoids false positives on guarded isPending() in HAZARD-D25 and fresh callback params in HAZARD-RECONCILE-RAW", () => {
+    const dir = writeAuditFixtureDir("solidmatter-audit-d25-reconcile-", {
+      "GuardedAndReconcile.tsx": buildD25AndReconcileFixture(),
+    });
+    try {
+      const report = auditSolidProject(dir);
+      expect(report.hazards.filter((h) => h.id === "HAZARD-D25")).toHaveLength(0);
+      const reconcileHazards = report.hazards.filter((h) => h.id === "HAZARD-RECONCILE-RAW");
+      expect(reconcileHazards).toHaveLength(1);
+      expect(reconcileHazards[0]!.line).toBe(9);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("scaffoldSpecFromAudit caps primitives, deduplicates across namespaces, and verifies immediately", async () => {
+    const dir = writeAuditFixtureDir("solidmatter-audit-scaffold-", buildLargeAppFixtures());
+    try {
+      const report = auditSolidProject(dir);
+      const specSource = scaffoldSpecFromAudit(report, "BigApp", {
+        importFrom: resolve("src/index.ts"),
+      });
+      const specPath = join(dir, "big-app.spec.ts");
+      writeFileSync(specPath, specSource, "utf8");
+
+      const mod = (await import(specPath)) as Record<string, any>;
+      const spec = mod.BigAppSpec;
+      expect(spec).toBeDefined();
+      expect(spec.signals.length).toBeLessThanOrEqual(4);
+      expect(spec.asyncSources.length).toBeLessThanOrEqual(2);
+      expect((spec.optimistic ?? []).length).toBeLessThanOrEqual(2);
+      expect(spec.actions.length).toBeLessThanOrEqual(3);
+
+      const allNames = [
+        ...spec.signals.map((s: { name: string }) => s.name),
+        ...spec.asyncSources.map((a: { name: string }) => a.name),
+        ...(spec.optimistic ?? []).map((o: { name: string }) => o.name),
+        ...spec.actions.map((a: { name: string }) => a.name),
+      ];
+      expect(new Set(allNames).size).toBe(allNames.length);
+
+      const signals = await loadSolidSignals();
+      const verified = await verifyApp(spec, { signals, quint: false, seeds: 5, steps: 20 });
+      expect(verified.ok).toBe(true);
+      expect(verified.runtime?.ok).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 15_000);
+
+  test("ignores non-Solid external package imports like redux createStore (A1)", () => {
+    const dir = writeAuditFixtureDir("solidmatter-audit-a1-", {
+      "reduxStore.ts": [
+        `import { createStore } from "redux";`,
+        `const reducer = (s = 0) => s;`,
+        `export const store = createStore(reducer);`,
+      ].join("\n"),
+    });
+    try {
+      const report = auditSolidProject(dir);
+      expect(report.primitives).toHaveLength(0);
+      expect(report.hazards).toHaveLength(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("handles destructured params in nested async arrow inside createMemo without false HAZARD-D42 (A2)", () => {
+    const dir = writeAuditFixtureDir("solidmatter-audit-a2-", {
+      "AsyncDestructure.ts": [
+        `import { createMemo, createSignal } from "@solidjs/signals";`,
+        `const [x] = createSignal("ok");`,
+        `export const handler = createMemo(() => async ({ id }: { id: string }) => {`,
+        `  try { return x(); } catch { return id; }`,
+        `});`,
+      ].join("\n"),
+    });
+    try {
+      const report = auditSolidProject(dir);
+      expect(report.hazards.filter((h) => h.id === "HAZARD-D42")).toHaveLength(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("tracks elided signal getter in tuple destructuring for HAZARD-EFFECT-WRITE (A3)", () => {
+    const dir = writeAuditFixtureDir("solidmatter-audit-a3-", {
+      "ElidedGetter.ts": [
+        `import { createEffect, createSignal } from "solid-js";`,
+        `const [x] = createSignal(1);`,
+        `const [, setResult] = createSignal(0);`,
+        `createEffect(x, (v) => { setResult(v); });`,
+      ].join("\n"),
+    });
+    try {
+      const report = auditSolidProject(dir);
+      const effectWrites = report.hazards.filter((h) => h.id === "HAZARD-EFFECT-WRITE");
+      expect(effectWrites).toHaveLength(1);
+      expect(effectWrites[0]!.line).toBe(4);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("does not classify method-call copies as store aliases for HAZARD-RECONCILE-RAW (A5a)", () => {
+    const dir = writeAuditFixtureDir("solidmatter-audit-a5a-", {
+      "ReconcileCopy.ts": [
+        `import { createStore, reconcile } from "solid-js/store";`,
+        `const [store, setStore] = createStore({ items: [1, 2] });`,
+        `const copy = store.items.slice();`,
+        `setStore(reconcile(copy));`,
+        `const cached = store;`,
+        `setStore(reconcile(cached));`,
+      ].join("\n"),
+    });
+    try {
+      const report = auditSolidProject(dir);
+      const reconcileHazards = report.hazards.filter((h) => h.id === "HAZARD-RECONCILE-RAW");
+      expect(reconcileHazards).toHaveLength(1);
+      expect(reconcileHazards[0]!.line).toBe(6);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("scopes isPending(x) guard to its guarded branch so independent unguarded reads trigger HAZARD-D25 (A5b)", () => {
+    const dir = writeAuditFixtureDir("solidmatter-audit-a5b-", {
+      "GuardedScope.ts": [
+        `import { createAsync, createMemo, isPending } from "@solidjs/signals";`,
+        `const variant = createAsync(() => Promise.resolve({ forSale: true }));`,
+        `export const safe = createMemo(() => !isPending(variant) && !!variant()?.forSale);`,
+        `export const mixed = createMemo(() => {`,
+        `  const a = variant();`,
+        `  return !isPending(variant) && !!variant()?.forSale && Boolean(a);`,
+        `});`,
+      ].join("\n"),
+    });
+    try {
+      const report = auditSolidProject(dir);
+      const d25 = report.hazards.filter((h) => h.id === "HAZARD-D25");
+      expect(d25).toHaveLength(1);
+      expect(d25[0]!.line).toBe(4);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
+
+
+function writeAuditFixtureDir(prefix: string, files: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  for (const [name, content] of Object.entries(files)) {
+    writeFileSync(join(dir, name), content, "utf8");
+  }
+  return dir;
+}
+
+function buildD42Fixture(): string {
+  return [
+    `import { createMemo, createSignal } from "@solidjs/signals";`,
+    `export function Panel() {`,
+    `  const [count] = createSignal(0);`,
+    `  const profile = createMemo(async () => ({ name: "Ada" }));`,
+    `  async function download(check: () => Promise<void>) {`,
+    `    try { await check(); const x = count(); return x; } catch { return 0; }`,
+    `  }`,
+    `  const safeName = createMemo(() => {`,
+    `    try { return profile().name; } catch { return "x"; }`,
+    `  });`,
+    `  return <div>{safeName()}{String(Boolean(download))}</div>;`,
+    `}`,
+  ].join("\n");
+}
+
+function buildEffectWriteFixture(): string {
+  const timerCall = "set" + "Timeout(() => {}, 0);";
+  return [
+    `import { createEffect, createSignal, on } from "solid-js";`,
+    `export function EffectsFixture(loc: { pathname: string }, setElementVars: (el: Element, v: string) => void) {`,
+    `  const [theme] = createSignal("dark");`,
+    `  const [open, setOpen] = createSignal(false);`,
+    `  const [dep] = createSignal(0);`,
+    `  const [scale, setScale] = createSignal(1);`,
+    `  const [output, setOutput] = createSignal<unknown>(null);`,
+    `  const [count, setCount] = createSignal(0);`,
+    `  const [selectedId] = createSignal(1);`,
+    `  const [auditCount, setAuditCount] = createSignal(0);`,
+    `  createEffect(theme, (t) => {`,
+    `    document.documentElement.setAttribute("data-theme", t);`,
+    `    ${timerCall}`,
+    `    setElementVars(document.body, t);`,
+    `  });`,
+    `  createEffect(() => loc.pathname, () => { setOpen(false); });`,
+    `  createEffect(on(dep, () => { setScale(1); }));`,
+    `  createEffect(async () => { setOutput(await fetch("/x")); });`,
+    `  createEffect(() => { setCount(count() + 1); });`,
+    `  createEffect(() => selectedId(), (id) => { setAuditCount(id + 1); });`,
+    `  return <div>{open()}{scale()}{String(output())}{count()}{auditCount()}</div>;`,
+    `}`,
+  ].join("\n");
+}
+
+function buildUnboundedAsyncFixtures(): Record<string, string> {
+  return {
+    "storeHelper.ts": [
+      `import { createAsync, createResource } from "solid-js";`,
+      `export function createHelpers(fetchData: () => Promise<string>, load: () => Promise<string>) {`,
+      `  const [data] = createResource(fetchData);`,
+      `  const loaded = createAsync(load);`,
+      `  return { data, loaded };`,
+      `}`,
+    ].join("\n"),
+    "BoundedAndUnbounded.tsx": [
+      `import { createResource, ErrorBoundary, Suspense } from "solid-js";`,
+      `export function WithSuspense(fetchUser: () => Promise<string>) {`,
+      `  const [user] = createResource(fetchUser);`,
+      `  return <Suspense fallback="...">{user()}</Suspense>;`,
+      `}`,
+      `export function WithErrorBoundary(fetchUser: () => Promise<string>) {`,
+      `  const [user] = createResource(fetchUser);`,
+      `  return <ErrorBoundary fallback="err">{user()}</ErrorBoundary>;`,
+      `}`,
+      `export function WithInitialValue(fetchUser: () => Promise<string | null>) {`,
+      `  const [user] = createResource(fetchUser, { initialValue: null });`,
+      `  return <div>{user()}</div>;`,
+      `}`,
+      `export function UnboundedEnv(readEnvironment: () => Promise<string>) {`,
+      `  const [env] = createResource(readEnvironment);`,
+      `  return <div>{env()}</div>;`,
+      `}`,
+    ].join("\n"),
+  };
+}
+
+function buildD25AndReconcileFixture(): string {
+  return [
+    `import { createAsync, createMemo, createStore, isPending, reconcile } from "@solidjs/signals";`,
+    `export function ProductView<T extends object>() {`,
+    `  const variant = createAsync(() => Promise.resolve({ forSale: true }));`,
+    `  const [store, setStore] = createStore<Record<string, unknown>>({});`,
+    `  const [profileStore, setProfileStore] = createStore<{ name: string }>({ name: "a" });`,
+    `  const canBuy = createMemo(() => !isPending(variant) && !!variant()?.forSale);`,
+    `  const write = (value: T) => setStore(reconcile(value));`,
+    `  const cached = profileStore;`,
+    `  setProfileStore(reconcile(cached));`,
+    `  return <Loading fallback="...">{String(canBuy())}{String(Boolean(write))}{String(Boolean(store))}</Loading>;`,
+    `}`,
+  ].join("\n");
+}
+
+function buildLargeAppFixtures(): Record<string, string> {
+  const sigLines = [
+    `  const [resource, setResource] = createSignal(0);`,
+    ...Array.from({ length: 19 }, (_, i) => `  const [sig${i}, setSig${i}] = createSignal(${i});`),
+  ];
+  return {
+    "Signals.ts": [
+      `import { createSignal } from "@solidjs/signals";`,
+      `export function useManySignals() {`,
+      ...sigLines,
+      `  return { resource, setResource, sig0, setSig0 };`,
+      `}`,
+    ].join("\n"),
+    "AsyncAndActions.ts": [
+      `import { action, createAsync, createOptimistic } from "@solidjs/signals";`,
+      `export function useAsyncAndActions() {`,
+      `  const resource = createAsync(() => Promise.resolve("a"));`,
+      `  const profile = createAsync(() => Promise.resolve("b"));`,
+      `  const feed = createAsync(() => Promise.resolve("c"));`,
+      `  const details = createAsync(() => Promise.resolve("d"));`,
+      `  const summary = createAsync(() => Promise.resolve("e"));`,
+      `  const [opt1] = createOptimistic("idle");`,
+      `  const [opt2] = createOptimistic("idle");`,
+      `  const [opt3] = createOptimistic("idle");`,
+      `  const [opt4] = createOptimistic("idle");`,
+      `  const act1 = action(function* () { yield Promise.resolve(); });`,
+      `  const act2 = action(function* () { yield Promise.resolve(); });`,
+      `  const act3 = action(function* () { yield Promise.resolve(); });`,
+      `  const act4 = action(function* () { yield Promise.resolve(); });`,
+      `  const act5 = action(function* () { yield Promise.resolve(); });`,
+      `  return { resource, profile, feed, details, summary, opt1, opt2, opt3, opt4, act1, act2, act3, act4, act5 };`,
+      `}`,
+    ].join("\n"),
+  };
+}
 
 function buildSyncAppSpec() {
   return defineAppSpec({
