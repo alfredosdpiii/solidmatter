@@ -665,7 +665,7 @@ function buildInvariants(spec: AppSpec): string[] {
   const screenClean = spec.screens.map((scr) => `not(scr_${scr.name}_torn)`);
   const asyncMatch = spec.asyncSources.map((a) => {
     const rk = reqKeyCall(a, (d) => `sig_${d}`);
-    return `(holdState == "NoHold" and not(async_${a.name}_error)) implies (async_${a.name}_answerReq == ${rk})`;
+    return `((holdState == "NoHold" and not(async_${a.name}_error)) implies (async_${a.name}_answerReq == ${rk}))`;
   });
   const tornClauses = [...screenClean, ...asyncMatch];
   const quietClauses = [
@@ -696,7 +696,7 @@ function buildInvariants(spec: AppSpec): string[] {
   return [
     `  val Inv_NoTornScreen = ${tornClauses.length > 0 ? tornClauses.join(" and ") : "true"}`,
     `  val Inv_VerdictNeverHolds = ${verdictClauses.join(" and ")}`,
-    `  val Inv_QuiescenceClean = (holdState == "NoHold") implies (${quietClauses.join(" and ")})`,
+    `  val Inv_QuiescenceClean = ((holdState == "NoHold") implies (${quietClauses.join(" and ")}))`,
     ...userInvs.map((u) => `  val ${u.name} = (${u.expr})`),
     `  val AllInvariants = ${allNames.join(" and ")}`,
   ];

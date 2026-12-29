@@ -24,6 +24,7 @@ import {
   auditSolidProject,
   defineAppSpec,
   emitRegressionTest,
+  generateQuintModel,
   resolveDefaultQuintCommand,
   scaffoldSpecFromAudit,
   verifyApp,
@@ -787,3 +788,203 @@ function buildSampleCounterexample() {
     },
   };
 }
+
+
+function buildTwoAsyncSpec() {
+  return defineAppSpec({
+    name: "TwoAsync",
+    signals: [{ name: "sku", domain: ["A", "B"], initial: "A" }],
+    asyncSources: [
+      { name: "quote", dependsOn: ["sku"], outcomes: ["qA", "qB"], compute: (i) => `q${i.sku}` },
+      { name: "stock", dependsOn: ["sku"], outcomes: [1, 2], compute: (i) => (i.sku === "A" ? 1 : 2) },
+    ],
+    actions: [{ name: "pick", writes: [{ target: "sku", value: "any" }], yields: false }],
+    screens: [
+      {
+        name: "view",
+        reads: [
+          { target: "sku", mode: "plain" },
+          { target: "quote", mode: "plain" },
+          { target: "stock", mode: "plain" },
+        ],
+      },
+    ],
+    invariants: [],
+    mount: () => ({
+      readSignals: () => ({ sku: "A" }),
+      readScreens: () => ({ view: { sku: "A", quote: "qA", stock: 1 } }),
+      dispose: () => {},
+    }),
+  });
+}
+
+const FAILING_MEMO_SPEC_SOURCE = String.raw`
+function buildFailingMemoSpec() {
+  return defineAppSpec({
+    name: "FailingMemo",
+    signals: [{ name: "n", domain: [1, 2], initial: 1 }],
+    asyncSources: [
+      { name: "data", dependsOn: ["n"], outcomes: ["d1", "d2"], canFail: true, compute: (i) => "d" + i.n },
+    ],
+    actions: [{ name: "bump", writes: [{ target: "n", value: "any" }], yields: false }],
+    screens: [{ name: "view", reads: [{ target: "n", mode: "plain" }] }],
+    invariants: [
+      {
+        name: "NoErrors",
+        description: "No recorded errors.",
+        checkRuntime: (ctx) => ctx.errors.length === 0,
+      },
+    ],
+    mount: (api, controls) => {
+      let setN;
+      const dispose = api.createRoot((d) => {
+        const [n, _setN] = api.createSignal(1);
+        setN = _setN;
+        const data = api.createMemo(async () => controls.deferAsync("data", { n: n() }, "d" + n()));
+        api.createRenderEffect(
+          () => data(),
+          (v) => controls.recordPaint("view", { v })
+        );
+        return d;
+      });
+      return {
+        writeSignal: (name, value) => {
+          if (name === "n") setN(Number(value));
+        },
+        readSignals: () => ({ n: 1 }),
+        runAction: (name) => {
+          if (name === "bump") setN(2);
+        },
+        readScreens: () => ({ view: { n: 1 } }),
+        dispose,
+      };
+    },
+  });
+}
+
+`;
+
+function buildCleanCounterSpec() {
+  return buildSyncAppSpec();
+}
+
+describe("verifier regressions", () => {
+  test("Quint parenthesizes asyncMatch clauses and passes with 2 async sources", async () => {
+    const spec = buildTwoAsyncSpec();
+    const model = generateQuintModel(spec);
+    expect(model).toContain(
+      `((holdState == "NoHold" and not(async_quote_error)) implies (async_quote_answerReq ==`
+    );
+    expect(model).toContain(
+      `((holdState == "NoHold" and not(async_stock_error)) implies (async_stock_answerReq ==`
+    );
+    const res = await verifyAppWithQuint(spec, { maxSteps: 6 });
+    expect(res.status).toBe("PASS");
+  }, 60_000);
+
+  test("unbounded failing async memo fails cleanly and does not poison the shared signals", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "solidmatter-halt-"));
+    try {
+      const script = join(dir, "run.ts");
+      writeFileSync(
+        script,
+        [
+          `import { defineAppSpec, verifyApp } from ${JSON.stringify(resolve("src/index.ts"))};`,
+          `import { loadSolidSignals } from ${JSON.stringify(resolve("examples/load-solid.ts"))};`,
+          FAILING_MEMO_SPEC_SOURCE,
+          `const signals = await loadSolidSignals();`,
+          `const bad = await verifyApp(buildFailingMemoSpec(), { signals, quint: false, seeds: 5, steps: 20 });`,
+          `const clean = defineAppSpec({ name: "Clean", signals: [{ name: "n", domain: [1, 2], initial: 1 }], asyncSources: [], actions: [], screens: [{ name: "view", reads: [{ target: "n", mode: "plain" }] }], invariants: [], mount: (api, c) => { let g; const dispose = api.createRoot((d) => { const [n] = api.createSignal(1); g = n; api.createRenderEffect(() => n(), (v) => c.recordPaint("view", { n: v })); return d; }); return { readSignals: () => ({ n: g() }), readScreens: () => ({ view: { n: 1 } }), dispose }; } });`,
+          `const good = await verifyApp(clean, { signals, quint: false, seeds: 3, steps: 10 });`,
+          `console.log("OUT " + JSON.stringify({ badOk: bad.runtime?.ok, shrunk: bad.runtime?.counterexample?.shrunkLength, goodOk: good.runtime?.ok }));`,
+        ].join("\n")
+      );
+      const proc = Bun.spawn(["bun", script], { stdout: "pipe", stderr: "pipe" });
+      const out = await new Response(proc.stdout).text();
+      expect(await proc.exited).toBe(0);
+      const parsed = JSON.parse(out.split("OUT ")[1]!);
+      expect(parsed.badOk).toBe(false);
+      expect(parsed.shrunk).toBeGreaterThan(0);
+      expect(parsed.goodOk).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("flush throwing Potential Infinite Loop Detected is a dev violation and does not poison later runs", async () => {
+    const signals = await loadSolidSignals();
+    const loopSignals = {
+      ...signals,
+      flush: () => {
+        throw new Error("Potential Infinite Loop Detected.");
+      },
+    } as typeof signals;
+    const bad = await verifyApp(buildCleanCounterSpec(), { signals: loopSignals, quint: false, seeds: 2, steps: 5 });
+    expect(bad.runtime?.ok).toBe(false);
+    expect(bad.runtime?.counterexample?.invariant).toBe("Solid_NoDevInvariantViolation");
+    const good = await verifyApp(buildCleanCounterSpec(), { signals, quint: false, seeds: 3, steps: 10 });
+    expect(good.runtime?.ok).toBe(true);
+  }, 30_000);
+
+  test("spec.mount reportError is captured, not leaked", async () => {
+    const signals = await loadSolidSignals();
+    const g = globalThis as { reportError: (e: unknown) => void };
+    const base = buildCleanCounterSpec();
+    const spec = {
+      ...base,
+      invariants: [
+        ...base.invariants,
+        { name: "NoErrors", description: "No recorded errors.", checkRuntime: (ctx: { errors: unknown[] }) => ctx.errors.length === 0 },
+      ],
+      mount: (api: any, c: any) => {
+        g.reportError(new Error("mount boom"));
+        return base.mount(api, c);
+      },
+    } as typeof base;
+    const outer: unknown[] = [];
+    const prev = g.reportError;
+    g.reportError = (e: unknown) => outer.push(e);
+    try {
+      const r = await verifyApp(spec, { signals, quint: false, seeds: 2, steps: 3 });
+      expect(r.runtime?.ok).toBe(false);
+      expect(r.runtime?.counterexample?.invariant).toBe("NoErrors");
+      expect(outer.length).toBe(0);
+    } finally {
+      g.reportError = prev;
+    }
+  }, 30_000);
+
+  test("throwing spec.mount still resets error halt in finally", async () => {
+    const signals = await loadSolidSignals();
+    let resets = 0;
+    const counting = { ...signals, resetErrorHalt: () => { resets += 1; } } as typeof signals;
+    const base = buildCleanCounterSpec();
+    const spec = { ...base, mount: () => { throw new Error("mount throws"); } } as typeof base;
+    let threw = false;
+    try {
+      await verifyApp(spec, { signals: counting, quint: false, seeds: 1, steps: 2 });
+    } catch (err) {
+      threw = String(err).includes("mount throws");
+    }
+    expect(threw).toBe(true);
+    expect(resets).toBeGreaterThanOrEqual(2);
+    expect(resets % 2).toBe(0);
+  }, 30_000);
+
+  test("parallel verifyApp restores globalThis.reportError and listeners", async () => {
+    const signals = await loadSolidSignals();
+    const g = globalThis as { reportError: (e: unknown) => void };
+    const before = g.reportError;
+    const hadOwn = Object.prototype.hasOwnProperty.call(globalThis, "reportError");
+    const listeners = process.listenerCount("unhandledRejection");
+    const [a, b] = await Promise.all([
+      verifyApp(buildCleanCounterSpec(), { signals, quint: false, seeds: 3, steps: 10 }),
+      verifyApp(buildCleanCounterSpec(), { signals, quint: false, seeds: 2, steps: 5 }),
+    ]);
+    expect(a.runtime?.ok).toBe(true);
+    expect(b.runtime?.ok).toBe(true);
+    expect(g.reportError).toBe(before);
+    expect(Object.prototype.hasOwnProperty.call(globalThis, "reportError")).toBe(hadOwn);
+    expect(process.listenerCount("unhandledRejection")).toBe(listeners);
+  }, 30_000);
+});

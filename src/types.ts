@@ -139,6 +139,7 @@ export interface SolidSignalsModule {
     options?: any
   ): void;
   flush(): void;
+  resetErrorHalt?(): void;
   action?<Args extends any[], Y, R>(
     genFn: (...args: Args) => Generator<Y, R, any> | AsyncGenerator<Y, R, any>
   ): (...args: Args) => Promise<R>;

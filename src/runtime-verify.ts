@@ -95,6 +95,7 @@ function makeFlight<T extends string | number>(
     resolveFn = res;
     rejectFn = rej;
   });
+  promise.catch(() => undefined);
   const flight: InternalFlight<T> = {
     id: state.nextId++,
     source: sourceName,
@@ -196,8 +197,56 @@ function isSolidDevError(err: unknown): boolean {
     msg.includes("WRITE_IN_COMPUTED") ||
     msg.includes("INVALID_REFRESH_TARGET") ||
     msg.includes("Maximum call stack") ||
-    msg.includes("Cycle detected")
+    msg.includes("Cycle detected") ||
+    msg.includes("Potential Infinite Loop Detected") ||
+    msg.includes("REACTIVITY_HALTED")
   );
+}
+
+function recordExecutionError(err: unknown, source: string, state: HarnessState): void {
+  if (isSolidDevError(err)) {
+    state.devViolation = err instanceof Error ? err.message : String(err);
+    return;
+  }
+  state.errors.push({
+    step: state.step,
+    source,
+    message: err instanceof Error ? err.message : String(err),
+  });
+}
+
+const activeCaptureStates: HarnessState[] = [];
+let savedReportError: { hadOwn: boolean; prev: ((e: unknown) => void) | undefined } | null = null;
+
+const onSharedRejection = (cause: unknown): void => {
+  const target = activeCaptureStates[activeCaptureStates.length - 1];
+  if (target) recordExecutionError(cause, "unhandled_rejection", target);
+};
+
+async function withReportErrorCapture<T>(state: HarnessState, fn: () => Promise<T>): Promise<T> {
+  const g = globalThis as { reportError?: (e: unknown) => void };
+  if (activeCaptureStates.length === 0) {
+    savedReportError = { hadOwn: Object.prototype.hasOwnProperty.call(g, "reportError"), prev: g.reportError };
+    g.reportError = (cause: unknown) => {
+      const target = activeCaptureStates[activeCaptureStates.length - 1];
+      if (target) recordExecutionError(cause, "reactivity_halt", target);
+    };
+    process.on("unhandledRejection", onSharedRejection);
+  }
+  activeCaptureStates.push(state);
+  try {
+    return await fn();
+  } finally {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    const idx = activeCaptureStates.lastIndexOf(state);
+    if (idx !== -1) activeCaptureStates.splice(idx, 1);
+    if (activeCaptureStates.length === 0 && savedReportError) {
+      process.off("unhandledRejection", onSharedRejection);
+      if (savedReportError.hadOwn) g.reportError = savedReportError.prev;
+      else delete g.reportError;
+      savedReportError = null;
+    }
+  }
 }
 
 function watchPromiseForDevError(res: unknown, state: HarnessState): void {
@@ -299,15 +348,7 @@ async function executeCommand(
   try {
     await dispatchCommand(spec, cmd, handle, signals, state);
   } catch (err) {
-    if (isSolidDevError(err)) {
-      state.devViolation = err instanceof Error ? err.message : String(err);
-      return;
-    }
-    state.errors.push({
-      step: state.step,
-      source: cmd.op,
-      message: err instanceof Error ? err.message : String(err),
-    });
+    recordExecutionError(err, cmd.op, state);
   }
 }
 
@@ -442,6 +483,29 @@ async function stepAndCheck(
   );
 }
 
+async function withMountedApp<T>(
+  spec: AppSpec,
+  signals: SolidSignalsModule,
+  run: (handle: AppHandle, state: HarnessState) => Promise<T>
+): Promise<T> {
+  const state = createHarnessState();
+  signals.resetErrorHalt?.();
+  let handle: AppHandle | undefined;
+  try {
+    return await withReportErrorCapture(state, async () => {
+      handle = spec.mount(signals, createControls(state));
+      await hostDrain(signals).catch((err) => recordExecutionError(err, "init", state));
+      return run(handle, state);
+    });
+  } finally {
+    try {
+      handle?.dispose();
+    } finally {
+      signals.resetErrorHalt?.();
+    }
+  }
+}
+
 export async function replayCommands(
   spec: AppSpec,
   signals: SolidSignalsModule,
@@ -449,12 +513,8 @@ export async function replayCommands(
   opts: { maxPaintsPerStep?: number } = {}
 ): Promise<FailureReport | null> {
   const maxPaints = opts.maxPaintsPerStep ?? 80;
-  const state = createHarnessState();
-  const handle = spec.mount(signals, createControls(state));
   const executed: RuntimeCommand[] = [];
-
-  try {
-    await hostDrain(signals);
+  return withMountedApp(spec, signals, async (handle, state) => {
     const initCheck = checkAllInvariants(
       spec,
       state,
@@ -468,9 +528,7 @@ export async function replayCommands(
       if (fail) return fail;
     }
     return null;
-  } finally {
-    handle.dispose();
-  }
+  });
 }
 
 function pickActionArgs(spec: AppSpec, act: ActionSpec, rng: SeededRng): Record<string, PrimitiveDomainValue> {
@@ -608,12 +666,8 @@ async function runSingleSeed(
   maxPaints: number
 ): Promise<{ stepsRun: number; commands: RuntimeCommand[]; failure: FailureReport | null }> {
   const rng = new SeededRng(seed);
-  const state = createHarnessState();
-  const handle = spec.mount(signals, createControls(state));
   const commands: RuntimeCommand[] = [];
-
-  try {
-    await hostDrain(signals);
+  return withMountedApp(spec, signals, async (handle, state) => {
     const initFail = checkAllInvariants(
       spec,
       state,
@@ -630,9 +684,7 @@ async function runSingleSeed(
 
     const drainFail = await settleToQuiescence(spec, handle, signals, state, commands, rng, maxPaints);
     return { stepsRun: state.step, commands, failure: drainFail };
-  } finally {
-    handle.dispose();
-  }
+  });
 }
 
 function normalizeOrdinals(commands: readonly RuntimeCommand[]): RuntimeCommand[] {
