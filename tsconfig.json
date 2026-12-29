@@ -7,10 +7,12 @@
     "noEmit": true
   },
   "include": [
+    "src",
     "runtime",
     "benchmarks",
     "tests",
-    "scripts"
+    "scripts",
+    "examples"
   ],
   "exclude": [
     "ref",

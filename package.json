@@ -2,13 +2,23 @@
   "name": "solidmatter",
   "type": "module",
   "private": true,
+  "main": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "bin": {
+    "solidmatter": "./src/cli.ts"
+  },
   "scripts": {
     "verify:quint": "bun run scripts/run-quint.ts",
-    "verify:lean": "cd formal/lean && lake build",
+    "verify:lean": "cd formal/lean && lake build --wfail",
     "verify:mbt": "bun run runtime/mbt.ts",
     "verify:bugs": "bun run benchmarks/bugs.ts",
     "verify:profiles": "bun run benchmarks/profiles.ts",
     "verify:replay": "bun run runtime/replay-quint.ts",
+    "verify:examples": "bun run examples/run-examples.ts",
+    "verify:all": "bun run verify:lean && bun run verify:quint && bun run verify:profiles && bun run verify:bugs && bun run verify:mbt && bun run verify:replay && bun run verify:examples && bun test",
+    "eval": "bun run benchmarks/eval.ts",
     "test": "bun test"
   }
 }

@@ -1,0 +1,48 @@
+export { defineAppSpec } from "./types.ts";
+export type {
+  ActionGate,
+  ActionSpec,
+  ActionWriteSpec,
+  AppHandle,
+  AppSpec,
+  AsyncSourceSpec,
+  AuditHazard,
+  AuditHazardId,
+  AuditReport,
+  ControlledFlight,
+  InvariantSpec,
+  OptimisticSpec,
+  PaintRecord,
+  PrimitiveDomainValue,
+  PrimitiveUsage,
+  QuintModelFaults,
+  QuintTraceStep,
+  QuintVerifyOptions,
+  QuintVerifyResult,
+  RuntimeCommand,
+  RuntimeControls,
+  RuntimeCounterexample,
+  RuntimeErrorRecord,
+  RuntimeInvariantContext,
+  RuntimeVerifyResult,
+  ScreenReadMode,
+  ScreenReadSpec,
+  ScreenSpec,
+  SignalSpec,
+  SolidSignalsModule,
+  VerifyAppOptions,
+  VerifyAppResult,
+} from "./types.ts";
+export {
+  generateQuintModel,
+  parseItfCounterexample,
+  resolveDefaultQuintCommand,
+  verifyAppWithQuint,
+} from "./quint-gen.ts";
+export {
+  emitRegressionTest,
+  replayCommands,
+  shrinkCounterexample,
+  verifyApp,
+} from "./runtime-verify.ts";
+export { auditSolidProject, scaffoldSpecFromAudit } from "./audit.ts";
